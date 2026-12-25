@@ -588,6 +588,13 @@ std::filesystem::path ContentPackagesPath(const std::filesystem::path& exe_dir) 
   return DlcFolder(exe_dir).parent_path() / L"content_packages.txt";
 }
 
+// A path inside the game's folder is written from that folder ("dlc\Pack"), so the whole folder can be moved, to
+// another drive or PC too; the game reads such a path from its own folder. Any other path is written in full.
+std::filesystem::path PortablePath(const std::filesystem::path& exe_dir, const std::filesystem::path& path) {
+  std::filesystem::path relative = path.lexically_normal().lexically_relative(exe_dir.lexically_normal());
+  return relative.empty() || *relative.begin() == L".." ? path : relative;
+}
+
 LibrarySettings ReadLibrarySettings(const std::filesystem::path& exe_dir) {
   LibrarySettings settings;
   std::ifstream file(LibrarySettingsPath(exe_dir), std::ios::binary);
@@ -596,6 +603,7 @@ LibrarySettings ReadLibrarySettings(const std::filesystem::path& exe_dir) {
     while (!line.empty() && line.back() == '\r') line.pop_back();
     if (line.rfind("folder=", 0) == 0) {
       settings.folder = WideFromUtf8(line.substr(7));
+      if (!settings.folder.empty() && settings.folder.is_relative()) settings.folder = exe_dir / settings.folder;
     } else if (line.rfind("on=", 0) == 0) {
       settings.on.insert(line.substr(3));
     } else if (line.rfind("off=", 0) == 0) {
@@ -610,7 +618,7 @@ void WriteLibrarySettings(const std::filesystem::path& exe_dir, const LibrarySet
   std::filesystem::create_directories(LibrarySettingsPath(exe_dir).parent_path(), ec);
   std::ofstream file(LibrarySettingsPath(exe_dir), std::ios::binary | std::ios::trunc);
   file << "# The DLC page's folder and the player's choices (paths in the folder).\r\n";
-  file << "folder=" << Utf8(settings.folder.wstring()) << "\r\n";
+  file << "folder=" << Utf8(PortablePath(exe_dir, settings.folder).wstring()) << "\r\n";
   for (const std::string& name : settings.on) file << "on=" << name << "\r\n";
   for (const std::string& name : settings.off) file << "off=" << name << "\r\n";
 }
@@ -624,11 +632,11 @@ void WriteContentPackages(const std::filesystem::path& exe_dir, const DlcLibrary
   }
   std::filesystem::create_directories(ContentPackagesPath(exe_dir).parent_path(), ec);
   std::ofstream file(ContentPackagesPath(exe_dir), std::ios::binary | std::ios::trunc);
-  file << "# Written by the launcher's DLC page: the packages of " << Utf8(library.folder.wstring())
+  file << "# Written by the launcher's DLC page: the packages of " << Utf8(PortablePath(exe_dir, library.folder).wstring())
        << " turned on for this game, read where they are.\r\n";
   for (const LibraryDlc& package : library.packages) {
     // A package with an extracted copy installed: the game reads the copy (and the copy's switch decides).
-    if (package.on && package.copy_folder.empty()) file << Utf8(package.path.wstring()) << "\r\n";
+    if (package.on && package.copy_folder.empty()) file << Utf8(PortablePath(exe_dir, package.path).wstring()) << "\r\n";
   }
 }
 

@@ -254,6 +254,13 @@ fs::path StoreFolder() {
   if (const wchar_t* folder = _wgetenv(L"ELGUSLML_RECOMPS_DIR"); folder && *folder) {
     return fs::path(folder);
   }
+  // A game kept whole in one folder: a store folder beside its user data holds the profiles and saves there.
+  std::wstring exe(MAX_PATH, L'\0');
+  while (GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size())) == exe.size()) exe.resize(exe.size() * 2);
+  std::error_code ec;
+  if (fs::path portable = fs::path(exe.c_str()).parent_path() / L"userdata" / L"store"; fs::is_directory(portable, ec)) {
+    return portable;
+  }
   fs::path result;
   PWSTR path = nullptr;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, nullptr, &path))) {
