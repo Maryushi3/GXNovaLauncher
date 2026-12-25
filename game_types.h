@@ -69,6 +69,8 @@ struct Toggle {
   ToggleGroup group = ToggleGroup::kGame;
   const char* needs = nullptr;
   ToggleShown shown = ToggleShown::kAlways;
+  // Its value stays, locked and drawn off, while the switch it needs is off, and shows again with that one on.
+  bool keeps_value = false;
 };
 
 // A row of the game's own with several values (game.h's kChoices, launcher 3.29): a cvar written as one of `values`

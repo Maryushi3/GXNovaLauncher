@@ -359,7 +359,8 @@ void App::SettingsPage(const ImRect& rect) {
       // Turned off, the switches that need it go off too (GH Metallica: the color correction takes the grain).
       if (!o.toggles[i]) {
         for (size_t k = 0; k < game::kToggles.size(); ++k) {
-          if (game::kToggles[k].needs && std::string_view(game::kToggles[k].needs) == game::kToggles[i].cvar) {
+          if (game::kToggles[k].needs && !game::kToggles[k].keeps_value &&
+              std::string_view(game::kToggles[k].needs) == game::kToggles[i].cvar) {
             o.toggles[k] = false;
           }
         }
