@@ -111,6 +111,7 @@ class App {
   bool PreparePipelinesFirst(const std::wstring& arguments);
   // Play started the game (main.cpp): until its window shows, the launcher draws "Starting the game…" over its
   // page and takes no input.
+  void GameStarting();
   void GameStarted();
   bool GameRunning() const { return game_running_; }
   // The game exited (the launcher shows again): back on the Play page with PLAY focused, the achievements read

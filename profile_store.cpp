@@ -20,6 +20,7 @@
 #include <map>
 #include <random>
 #include <system_error>
+#include <thread>
 
 namespace launcher::profiles {
 namespace {
@@ -634,8 +635,35 @@ bool IsMigrated(const fs::path& user_data, const Store& store) {
 }
 
 std::optional<GameProfile> ForGame(const fs::path& user_data) {
+  // The launcher wrote profile.toml as it started the game, and putting it in place once took 0.3 s (a USB drive), in
+  // which it could not be read. Taken for a missing profile, the game began empty saves in its user data folder: so a
+  // current profile whose folder is there is waited for, and used by its folder if its file stays unreadable.
   Store store = Load();
+  std::error_code ec;
+  auto wanted = [&store]() -> std::string {
+    std::optional<toml::table> table = ReadToml(store.root / L"store.toml");
+    return table ? (*table)["current"].value_or<std::string>("") : std::string();
+  };
+  std::string id = wanted();
+  auto unread = [&] {
+    if (id.empty()) {
+      return fs::exists(store.root / L"store.toml", ec);
+    }
+    return !store.Find(id) && fs::is_directory(store.root / L"profiles" / FromUtf8(id), ec);
+  };
+  for (int tries = 0; tries < 60 && unread(); ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    store = Load();
+    id = wanted();
+  }
   const Profile* profile = store.Current();
+  Profile by_folder;
+  if (!id.empty() && unread()) {
+    by_folder.id = id;
+    by_folder.folder = store.root / L"profiles" / FromUtf8(id);
+    store.profiles.push_back(by_folder);
+    profile = &by_folder;
+  }
   if (!profile) {
     return std::nullopt;
   }

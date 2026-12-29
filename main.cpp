@@ -530,6 +530,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       std::wstring game_arguments = ArgumentsWithout({L"--launcher_"});
       launcher::Log("Play: starting %s%s", launcher::LogText(exe.wstring()).c_str(),
                     launcher::LogText(game_arguments).c_str());
+      if (found) app.GameStarting();
       if (found && game.Start(exe, game_arguments)) {
         launcher::Log("the game runs (process %u)", game.id());
         game_started_at = SDL_GetTicks();

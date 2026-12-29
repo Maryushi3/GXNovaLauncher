@@ -299,18 +299,24 @@ std::string App::UpdatedFromArgument() const {
   return std::string("--launcher_updated_from=") + kVersion;
 }
 
+void App::GameStarting() {
+  if (!game::kSongCaches.empty() && settings_.o.refresh_song_cache) {
+    RefreshSongCache(exe_dir_);
+  }
+  // The profile the game runs with was used now. Written before the game starts: it reads this file as it does.
+  if (profiles::Profile* profile = store_.Find(store_.current); profile && !store_.read_only) {
+    profile->last_used = std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch()).count();
+    profiles::SaveProfile(store_, *profile);
+  }
+}
+
 void App::GameStarted() {
   result_ = Result::kNone;
   CloseMicMeter();
   game_running_ = true;
   game_exit_code_ = 0;
   profile_notice_.clear();
-  // The profile the game runs with was used now.
-  if (profiles::Profile* profile = store_.Find(store_.current); profile && !store_.read_only) {
-    profile->last_used = std::chrono::duration_cast<std::chrono::seconds>(
-                             std::chrono::system_clock::now().time_since_epoch()).count();
-    profiles::SaveProfile(store_, *profile);
-  }
   BeginSession();
 }
 
