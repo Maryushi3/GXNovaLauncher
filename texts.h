@@ -644,6 +644,13 @@ struct Texts {
   // Launcher 3.18: the DLC page's folder column (its long text in "More info"), a package's note, the footer's hints.
   const char* dlc_folder_short;
   const char* dlc_drop_hint;
+  // The game's song cache (game::kSongCaches), in the folder's column.
+  const char* dlc_cache_auto;
+  const char* dlc_cache_auto_text;
+  const char* dlc_cache_clear;
+  const char* dlc_cache_cleared;
+  const char* dlc_cache_none;
+  const char* dlc_cache_failed;
   const char* dlc_not_for_game;
   const char* dlc_hint_fold;
   const char* dlc_hint_all_on;

@@ -572,6 +572,7 @@ class App {
   bool dlc_free_confirm_ = false;  // the dialog shown
   bool dlc_free_opened_ = false;
   std::string dlc_freed_text_;  // what the last removal freed, shown under the folder
+  std::optional<SongCacheResult> dlc_cache_result_;  // what the last "Clear song cache" did, shown beside it
   std::map<uint64_t, bool> dlc_group_open_;  // the list's groups the player opened or shut (page_dlc.cpp's keys)
   // Launcher 3.18: what the focus is on in the list, for the footer's hints: 0 another control, 1 a group (all of it
   // on: dlc_focus_all_on_), 2 a package of the folder, 3 an extracted one.

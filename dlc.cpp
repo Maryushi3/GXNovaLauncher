@@ -10,6 +10,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
@@ -17,11 +18,14 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <utility>
 
 #include "game.h"
+#include "launcher_log.h"
+#include "profile_store.h"
 
 namespace launcher {
 
@@ -715,7 +719,139 @@ void FindCopies(const std::filesystem::path& exe_dir, std::vector<LibraryDlc>& p
   }
 }
 
+// The current profile's folder of the game (its saves in 00000001\, their headers in Headers\00000001\).
+std::filesystem::path GameSavesFolder(const std::filesystem::path& exe_dir) {
+  std::filesystem::path root = GameUserDataFolder(exe_dir);
+  if (std::optional<profiles::GameProfile> profile = profiles::ForGame(root)) {
+    root = profile->folder;
+  }
+  wchar_t title[16];
+  std::swprintf(title, std::size(title), L"%08X", game::kTitleId);
+  return root / L"B13EBABEBABEBABE" / title;
+}
+
+// A package's size and its file's date in seconds.
+struct PackageStamp {
+  uint64_t bytes = 0;
+  int64_t time = 0;
+};
+
+// The packages of the game's list that are there, by file name in lower case (the game's key); of several with one name,
+// the later ones by "name#2" and so on, in the order of their paths.
+std::map<std::string, PackageStamp> ListedPackages(const std::filesystem::path& exe_dir) {
+  std::set<std::filesystem::path> paths;
+  std::ifstream file(ContentPackagesPath(exe_dir), std::ios::binary);
+  for (std::string line; std::getline(file, line);) {
+    while (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty() || line[0] == '#') continue;
+    std::filesystem::path path = WideFromUtf8(line);
+    paths.insert(path.is_relative() ? exe_dir / path : path);
+  }
+  std::map<std::string, PackageStamp> result;
+  std::map<std::string, int> seen;
+  for (const std::filesystem::path& path : paths) {
+    std::error_code size_ec, time_ec;
+    PackageStamp stamp;
+    stamp.bytes = std::filesystem::file_size(path, size_ec);
+    stamp.time = std::chrono::duration_cast<std::chrono::seconds>(
+                     std::filesystem::last_write_time(path, time_ec).time_since_epoch()).count();
+    if (size_ec || time_ec) continue;
+    std::string key = Lower(Utf8(path.filename().wstring()));
+    if (int number = ++seen[key]; number > 1) key += "#" + std::to_string(number);
+    result.emplace(std::move(key), stamp);
+  }
+  return result;
+}
+
+// song_cache_packages.txt: "<bytes> <time> <key>" lines.
+std::filesystem::path PackageStampsPath(const std::filesystem::path& saves) { return saves / L"song_cache_packages.txt"; }
+
+std::map<std::string, PackageStamp> ReadPackageStamps(const std::filesystem::path& saves) {
+  std::map<std::string, PackageStamp> stamps;
+  std::ifstream file(PackageStampsPath(saves), std::ios::binary);
+  for (std::string line; std::getline(file, line);) {
+    while (!line.empty() && line.back() == '\r') line.pop_back();
+    unsigned long long bytes = 0;
+    long long time = 0;
+    int length = 0;
+    if (line.empty() || line[0] == '#' || std::sscanf(line.c_str(), "%llu %lld %n", &bytes, &time, &length) != 2) continue;
+    stamps[line.substr(size_t(length))] = {bytes, time};
+  }
+  return stamps;
+}
+
+void WritePackageStamps(const std::filesystem::path& saves, const std::map<std::string, PackageStamp>& stamps) {
+  std::error_code ec;
+  std::filesystem::create_directories(saves, ec);
+  std::ofstream file(PackageStampsPath(saves), std::ios::binary | std::ios::trunc);
+  file << "# The packages the song cache was made with: size, date, file name. Written by the launcher.\r\n";
+  for (const auto& [key, stamp] : stamps) file << stamp.bytes << ' ' << stamp.time << ' ' << key << "\r\n";
+}
+
+SongCacheResult MoveSongCache(const std::filesystem::path& saves) {
+  // An empty cache, as the game writes it at first: without a cache it asks whether to make one.
+  static constexpr char kEmpty[] = {1, 0, 0, 0, 0, 0, 0};
+  const std::filesystem::path old = saves / L"Old song cache";
+  SongCacheResult result = SongCacheResult::kNone;
+  for (const char* name : game::kSongCaches) {
+    const std::wstring wide = WideFromUtf8(name);
+    const std::filesystem::path cache = saves / L"00000001" / wide;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(cache, ec)) continue;
+    if (std::filesystem::file_size(cache / wide, ec) == sizeof(kEmpty)) {
+      result = SongCacheResult::kCleared;  // empty already: the old one kept
+      continue;
+    }
+    std::filesystem::create_directories(old, ec);
+    std::filesystem::remove_all(old / wide, ec);
+    std::filesystem::rename(cache, old / wide, ec);
+    if (!ec) {
+      std::filesystem::create_directories(cache, ec);
+      std::ofstream file(cache / wide, std::ios::binary);
+      if (!file.write(kEmpty, sizeof(kEmpty))) Log("the empty song cache %s could not be written", name);
+    }
+    if (ec) {
+      Log("the song cache %s could not be moved: %s", name, ec.message().c_str());
+      return SongCacheResult::kFailed;
+    }
+    Log("the song cache %s moved to Old song cache", name);
+    result = SongCacheResult::kCleared;
+  }
+  return result;
+}
+
 }  // namespace
+
+SongCacheResult ClearSongCache(const std::filesystem::path& exe_dir) {
+  const std::filesystem::path saves = GameSavesFolder(exe_dir);
+  SongCacheResult result = MoveSongCache(saves);
+  if (result == SongCacheResult::kCleared) {
+    WritePackageStamps(saves, ListedPackages(exe_dir));
+  }
+  return result;
+}
+
+void RefreshSongCache(const std::filesystem::path& exe_dir) {
+  const std::filesystem::path saves = GameSavesFolder(exe_dir);
+  std::map<std::string, PackageStamp> stamps = ReadPackageStamps(saves);
+  bool changed = false, write = false;
+  for (const auto& [key, now] : ListedPackages(exe_dir)) {
+    auto [it, added] = stamps.try_emplace(key, now);
+    // Two seconds: FAT's and exFAT's dates are that coarse, so a copy of the folder may differ by as much.
+    if (!added && (it->second.bytes != now.bytes || std::abs(it->second.time - now.time) > 2)) {
+      Log("the package %s changed since the song cache was made", key.c_str());
+      it->second = now;
+      changed = true;
+    }
+    write = write || added;
+  }
+  if (changed && MoveSongCache(saves) == SongCacheResult::kFailed) {
+    return;  // the old stamps stay: tried again at the next start
+  }
+  if (changed || write) {
+    WritePackageStamps(saves, stamps);  // a package not there now keeps its line
+  }
+}
 
 size_t DlcLibrary::Fitting() const {
   return size_t(std::count_if(packages.begin(), packages.end(), [](const LibraryDlc& p) { return p.fits; }));

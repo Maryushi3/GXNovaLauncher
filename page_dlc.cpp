@@ -291,10 +291,14 @@ void App::DlcFolderPage(const ImRect& rect) {
       DrawLabel(kSmall, ImVec2(text_x, ty + LineHeight(kPath) + Px(2.0f)), sub_color, Ellipsize(kSmall, sub, text_width));
       y = line.Max.y + Px(14.0f);
     }
-    DrawIcon(Icon::kUpload, ImVec2(x, y + (LineHeight(kSmall) - Px(16.0f)) * 0.5f), 16.0f, col::kTextDim, 1.8f);
-    DrawLabel(kSmall, ImVec2(x + Px(16.0f) + Px(8.0f), y), col::kTextDim,
-              Ellipsize(kSmall, t_.dlc_drop_hint, width - Px(24.0f)));
-    y += LineHeight(kSmall) + Px(16.0f);
+    // The song cache's rows, once there is a folder, take the hint's place (More info has it too).
+    const bool cache_rows = !game::kSongCaches.empty() && (has_folder || scanning);
+    if (!cache_rows) {
+      DrawIcon(Icon::kUpload, ImVec2(x, y + (LineHeight(kSmall) - Px(16.0f)) * 0.5f), 16.0f, col::kTextDim, 1.8f);
+      DrawLabel(kSmall, ImVec2(x + Px(16.0f) + Px(8.0f), y), col::kTextDim,
+                Ellipsize(kSmall, t_.dlc_drop_hint, width - Px(24.0f)));
+      y += LineHeight(kSmall) + Px(16.0f);
+    }
 
     // The extracted copies of the folder's packages: how many and their size, with Remove copies (its dialog); or,
     // once deleted, what was freed.
@@ -331,6 +335,35 @@ void App::DlcFolderPage(const ImRect& rect) {
     // Choose a folder… (the main action while there is none; Change folder… an outline once there is) and the folder in
     // Explorer (the DLC folder, else the content folder of the extracted).
     float buttons_y = foot - Px(40.0f) - Px(48.0f);
+    // The game's song cache above them: refreshed by itself when a package changed, or cleared now.
+    if (cache_rows) {
+      constexpr Type kRow{Font::kSemiBold, 15};
+      ButtonSpec clear_spec{ButtonKind::kGhost, Type{Font::kSemiBold, 14}, 34, 16, 10};
+      const float text_width = width - Px(52.0f) - Px(16.0f);
+      const float text_height = DrawParagraph(kSmall, ImVec2(0, 0), text_width, 1.35f, 0, t_.dlc_cache_auto_text, false);
+      const float clear_y = buttons_y - Px(20.0f) - Px(34.0f);
+      const float row_y = clear_y - Px(14.0f) - text_height - LineHeight(kRow);
+      DrawLabel(kRow, ImVec2(x, row_y), col::kText, Ellipsize(kRow, t_.dlc_cache_auto, text_width));
+      DrawParagraph(kSmall, ImVec2(x, row_y + LineHeight(kRow)), text_width, 1.35f, col::kTextDim, t_.dlc_cache_auto_text);
+      if (Toggle("##dlc_cache_auto", ImVec2(x + width - Px(52.0f), row_y), &settings_.o.refresh_song_cache)) {
+        Changed();
+      }
+      rightmost.push_back(ImGui::GetItemID());
+      if (Button("##dlc_cache_clear", ImVec2(x, clear_y), clear_spec, t_.dlc_cache_clear)) {
+        dlc_cache_result_ = ClearSongCache(exe_dir_);
+      }
+      rightmost.push_back(ImGui::GetItemID());
+      if (dlc_cache_result_) {
+        const char* result = *dlc_cache_result_ == SongCacheResult::kCleared ? t_.dlc_cache_cleared
+                             : *dlc_cache_result_ == SongCacheResult::kNone  ? t_.dlc_cache_none
+                                                                             : t_.dlc_cache_failed;
+        const float result_x = x + ButtonWidth(clear_spec, t_.dlc_cache_clear) + Px(14.0f);
+        const float result_width = x + width - result_x;
+        const float result_height = DrawParagraph(kSmall, ImVec2(0, 0), result_width, 1.25f, 0, result, false);
+        DrawParagraph(kSmall, ImVec2(result_x, clear_y + (Px(34.0f) - result_height) * 0.5f), result_width, 1.25f,
+                      *dlc_cache_result_ == SongCacheResult::kFailed ? col::kError : col::kTextMuted, result);
+      }
+    }
     ButtonSpec choose_spec{has_folder ? ButtonKind::kGhost : ButtonKind::kPrimary, Type{Font::kSemiBold, 16}, 48, 20, 12};
     const char* choose_label = has_folder ? t_.dlc_change_folder : t_.dlc_choose_folder;
     if (Button("##dlc_choose", ImVec2(x, buttons_y), choose_spec, choose_label, !scanning)) {

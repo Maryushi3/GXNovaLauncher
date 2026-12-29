@@ -109,6 +109,16 @@ struct FreedDlc {
 };
 FreedDlc RemoveDlcCopies(const std::filesystem::path& exe_dir, const DlcLibrary& library);
 
+// The game's song cache (game::kSongCaches): a save apart from the player's progress, in the current profile, holding the
+// texts of each package by its file name, so a package changed under the same name keeps its old ones. Cleared: moved to
+// "Old song cache" beside the saves (the one there before replaced), an empty one in its place, which the game fills at
+// its next start.
+enum class SongCacheResult { kCleared, kNone, kFailed };
+SongCacheResult ClearSongCache(const std::filesystem::path& exe_dir);
+// Clears it if a package of the game's list has another size or date than when this last ran (kept in
+// song_cache_packages.txt beside the saves); a new package is only noted. Called before the game starts.
+void RefreshSongCache(const std::filesystem::path& exe_dir);
+
 // kInstall: the packages in `path` (a package itself, or a folder and its subfolders, a few levels deep), with
 // `installed` set against the DLC folder and the folder of DLC turned off. Reads a few KB of each file: run it off the
 // UI thread.
