@@ -314,6 +314,7 @@ void App::StopListening() {
   pad_listen_ = -1;
   song_listen_ = -1;
   if (WhammyCalibrating()) whammy_cal_.step = WhammyCalibration::kOff;
+  effects_listen_ = {};
   held_modifiers_ = 0;
   modifier_pressed_ = false;
   modifier_first_ = SDL_SCANCODE_UNKNOWN;

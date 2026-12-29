@@ -95,7 +95,7 @@ class App {
   std::string BusyReasons() const;
   // A key is being assigned: the controller does not navigate meanwhile (B cancels).
   bool Listening() const {
-    return listen_bind_ >= 0 || pad_listen_ >= 0 || song_listen_ >= 0 || WhammyCalibrating();
+    return listen_bind_ >= 0 || pad_listen_ >= 0 || song_listen_ >= 0 || WhammyCalibrating() || effects_listen_.id;
   }
   // A controller button was just assigned: the controller does nothing until its buttons are up.
   bool GamepadLocked() const { return pad_release_wait_; }
@@ -235,6 +235,8 @@ class App {
   float SongRows(ImVec2 origin, float width, SDL_JoystickID id, SDL_GamepadType type);
   // The whammy bar's and the tilt's rows (game::kHasWhammy): how far the game reads it, and its assignment.
   float AxisRow(ImVec2 origin, float width, SDL_JoystickID id, SDL_JoystickType kind, bool tilt);
+  // The effects switch's row, below them.
+  float EffectsRow(ImVec2 origin, float width, SDL_JoystickID id);
   bool WhammyCalibrating() const {
     return whammy_cal_.step == WhammyCalibration::kHold || whammy_cal_.step == WhammyCalibration::kRelease;
   }
@@ -435,6 +437,17 @@ class App {
     int full = 0;
   };
   WhammyCalibration whammy_cal_;
+  // The effects switch's assignment: the controller listened to (0: none), and where its axes began and have stayed.
+  struct EffectsListening {
+    SDL_JoystickID id = 0;
+    std::chrono::steady_clock::time_point since;
+    std::array<int, SDL_GAMEPAD_AXIS_COUNT> start{};
+    std::array<int, SDL_GAMEPAD_AXIS_COUNT> still{};
+    std::array<std::chrono::steady_clock::time_point, SDL_GAMEPAD_AXIS_COUNT> still_since{};
+    int button = -1;  // pressed meanwhile
+  };
+  EffectsListening effects_listen_;
+  std::map<SDL_JoystickID, float> effects_position_;  // the last position seen: a Wii guitar's goes back to the middle
   // Where each controller's right stick's X rests, as the SDK judges it (change 60): 1 a stick (its middle), 2 a whammy
   // bar (-32768: a guitar that reports itself as a gamepad), 0 not known yet.
   struct RightXRest {

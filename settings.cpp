@@ -856,6 +856,7 @@ Options OptionsFromConfig(const Config& c, unsigned primary_dpi) {
   if (game::kHasWhammy) {
     o.whammy_calibration = GetEscapedString(c, "gamepad_whammy_calibration");
     o.tilt_calibration = GetEscapedString(c, "gamepad_tilt_calibration");
+    o.effects_switch = GetEscapedString(c, "gamepad_effects_switch");
   }
   if (game::kHasMicrophones) {
     for (int i = 0; i < 2; ++i) {
@@ -1609,6 +1610,8 @@ bool SaveOptions(const Settings& s) {
     f << "gamepad_whammy_calibration = \"" << Escaped(o.whammy_calibration) << "\"\n";
     // The tilts assigned: each controller's axis, or ax ay az for its accelerometer, its value at rest and tilted.
     f << "gamepad_tilt_calibration = \"" << Escaped(o.tilt_calibration) << "\"\n";
+    // The guitars' effects switches assigned: each controller's axis, or its button for the next effect, or none.
+    f << "gamepad_effects_switch = \"" << Escaped(o.effects_switch) << "\"\n";
   }
   if (game::kHasMicrophones) {
     f << "# Singing: usb_microphone_1/2 are the recording devices of the game's two microphones (\"default\" = the\n"

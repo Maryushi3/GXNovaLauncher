@@ -703,6 +703,37 @@ bool ClearPressed(const ItemState& state) {
          (state.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right));
 }
 bool App::OnPadCapture(const SDL_Event& event) {
+  // The effects switch's assignment: Esc, B or a click cancels it; another button is it, but for the frets and the strum.
+  if (effects_listen_.id) {
+    switch (event.type) {
+      case SDL_EVENT_KEY_DOWN:
+        if (event.key.scancode == SDL_SCANCODE_ESCAPE) effects_listen_ = {};
+        return true;
+      case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) {
+          effects_listen_ = {};
+          pad_release_wait_ = true;  // B, still held, must not go back a page
+        } else if (event.gbutton.which == effects_listen_.id && event.gbutton.button != SDL_GAMEPAD_BUTTON_SOUTH &&
+                   event.gbutton.button != SDL_GAMEPAD_BUTTON_WEST && event.gbutton.button != SDL_GAMEPAD_BUTTON_NORTH &&
+                   event.gbutton.button != SDL_GAMEPAD_BUTTON_LEFT_SHOULDER &&
+                   event.gbutton.button != SDL_GAMEPAD_BUTTON_DPAD_UP &&
+                   event.gbutton.button != SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
+          effects_listen_.button = event.gbutton.button;
+          pad_release_wait_ = true;
+        }
+        return true;
+      case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        effects_listen_ = {};
+        return true;
+      case SDL_EVENT_GAMEPAD_BUTTON_UP:
+      case SDL_EVENT_KEY_UP:
+      case SDL_EVENT_TEXT_INPUT:
+      case SDL_EVENT_MOUSE_BUTTON_UP:
+        return true;
+      default:
+        break;
+    }
+  }
   // The whammy bar's calibration: Esc, B or a click cancels it; no other key, button or click is taken meanwhile.
   if (WhammyCalibrating()) {
     switch (event.type) {
@@ -1017,6 +1048,7 @@ float App::PadRows(ImVec2 origin, float width, SDL_JoystickID id, SDL_GamepadTyp
   if (game::kHasWhammy && !drums && !gh3) {
     y += AxisRow(ImVec2(origin.x, y), width, id, kind, false);
     y += AxisRow(ImVec2(origin.x, y), width, id, kind, true);
+    y += EffectsRow(ImVec2(origin.x, y), width, id);
   }
   // Guitar Hero III's layout: a song's buttons, then the menus' (a group's title as the keyboard's page has them).
   constexpr Type kGroup{Font::kSemiBold, 14};
@@ -1088,6 +1120,12 @@ float App::PadRows(ImVec2 origin, float width, SDL_JoystickID id, SDL_GamepadTyp
     y += Px(kMappingRow);
   }
   return y - origin.y;
+}
+
+// A Rock Band guitar for the PlayStation 3 or the Wii: its effects switch on the right stick's Y, its tilt on R1.
+static bool IsPs3RockBandGuitar(SDL_JoystickID id) {
+  const Uint16 vendor = SDL_GetJoystickVendorForID(id), product = SDL_GetJoystickProductForID(id);
+  return (vendor == 0x12BA && product == 0x0200) || (vendor == 0x1BAD && (product == 0x0004 || product == 0x3010));
 }
 
 float App::AxisRow(ImVec2 origin, float width, SDL_JoystickID id, SDL_JoystickType kind, bool tilt) {
@@ -1198,6 +1236,8 @@ float App::AxisRow(ImVec2 origin, float width, SDL_JoystickID id, SDL_JoystickTy
   if (entry.axis >= 0) {
     position = double(axes[size_t(entry.axis)] - entry.rest) / double(entry.full - entry.rest);
     position = std::clamp(tilt ? position / kTiltReachedAt : position, 0.0, 1.0);
+  } else if (tilt && IsPs3RockBandGuitar(id)) {
+    position = gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? 1.0 : 0.0;
   } else if (tilt) {
     position = std::clamp(-axes[SDL_GAMEPAD_AXIS_RIGHTY] / 32767.0, 0.0, 1.0);
   } else {
@@ -1255,6 +1295,114 @@ float App::AxisRow(ImVec2 origin, float width, SDL_JoystickID id, SDL_JoystickTy
     cal.still_since.fill(now);
   } else if (!active && assigned && ClearPressed(state)) {
     // Cleared: the SDK's own judgment again.
+    assignments = WithWhammyEntry(assignments, key, "");
+    Changed();
+  }
+  return Px(kMappingRow);
+}
+
+float App::EffectsRow(ImVec2 origin, float width, SDL_JoystickID id) {
+  using Clock = std::chrono::steady_clock;
+  using namespace std::chrono_literals;
+  const Clock::time_point now = Clock::now();
+  const std::string key = PadKey(id);
+  std::string& assignments = settings_.o.effects_switch;
+  SDL_Gamepad* gamepad = SDL_GetGamepadFromID(id);
+  std::array<int, SDL_GAMEPAD_AXIS_COUNT> axes{};
+  for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a) {
+    axes[size_t(a)] = gamepad ? SDL_GetGamepadAxis(gamepad, SDL_GamepadAxis(a)) : 0;
+  }
+  // The switch the SDK finds by itself: a PlayStation 3, Wii or Xbox One Rock Band guitar's comes on the right stick's Y,
+  // an Xbox 360 one's on the left trigger, which never reads 0 there.
+  const bool on_right_y = IsPs3RockBandGuitar(id) || IsXboxOneGuitar(id);
+  const bool guitar = SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_GUITAR;
+
+  EffectsListening& listen = effects_listen_;
+  if (listen.id == id) {
+    std::string found;
+    if (listen.button >= 0) {
+      for (const InputName& n : kInputNames) {
+        if (n.input == listen.button) found = n.name;
+      }
+    }
+    for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT && found.empty(); ++a) {
+      const size_t i = size_t(a);
+      if (std::abs(axes[i] - listen.still[i]) > 1024) {
+        listen.still[i] = axes[i];
+        listen.still_since[i] = now;
+      }
+      // The whammy bar's axis, and the tilt's on a guitar that has its tilt there, are not the switch.
+      if (a == SDL_GAMEPAD_AXIS_RIGHTX || (a == SDL_GAMEPAD_AXIS_RIGHTY && guitar && !on_right_y)) continue;
+      if (std::abs(listen.still[i] - listen.start[i]) / AxisSpan(a) >= 0.08 && now - listen.still_since[i] >= 300ms) {
+        found = kAxisNames[a];
+      }
+    }
+    if (!found.empty()) {
+      assignments = WithWhammyEntry(assignments, key, found);
+      Log("the effects switch's assignment for %s: %s", key.c_str(), found.c_str());
+      Changed();
+      listen = {};
+    } else if (!gamepad || now - listen.since >= 10s) {
+      Log("the effects switch's assignment for %s found no movement", key.c_str());
+      listen = {};
+    }
+  }
+  const bool active = listen.id == id;
+
+  std::string source;
+  ForEachPiece(assignments, ',', [&](std::string_view entry) {
+    const size_t equals = entry.rfind('=');
+    if (equals != std::string_view::npos && EqualsCI(Trim(entry.substr(0, equals)), key)) {
+      source = std::string(Trim(entry.substr(equals + 1)));
+    }
+  });
+  const bool assigned = !source.empty();
+  int axis = -1;
+  for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a) {
+    if (source == kAxisNames[a]) axis = a;
+  }
+  if (!assigned) {
+    axis = on_right_y ? SDL_GAMEPAD_AXIS_RIGHTY
+           : guitar && axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] > 0 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
+                                                               : -1;
+  }
+  // Its notch as the SDK judges it; a PlayStation 3 or Wii guitar's goes back to the middle a moment after it moved.
+  float& position = effects_position_[id];
+  if (axis < 0) {
+    position = 0.0f;
+  } else {
+    const int value = axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? axes[size_t(axis)] * 2 - 32768 : axes[size_t(axis)];
+    if (std::abs(value) >= 700) position = float(std::clamp((value + 32768) / 257 / 51, 0, 4) + 1) / 5.0f;
+  }
+
+  ImRect r(origin, ImVec2(origin.x + width, origin.y + Px(kMappingRow)));
+  ImRect chip = MappingChipRect(r);
+  ImRect meter(ImVec2(chip.Min.x - Px(18.0f) - Px(120.0f), r.GetCenter().y - Px(3.0f)),
+               ImVec2(chip.Min.x - Px(18.0f), r.GetCenter().y + Px(3.0f)));
+  std::string upper = source;
+  for (char& c : upper) c = char(std::toupper(static_cast<unsigned char>(c)));
+  std::string label =
+      active ? std::string(t_.effects_step)
+             : std::string(t_.effects_name) + " \xC2\xB7 " +
+                   (!assigned  ? std::string(t_.whammy_automatic) + (axis >= 0 ? " (" + AxisLabel(axis) + ")" : "")
+                    : axis >= 0 ? std::string(t_.whammy_calibrated) + " (" + upper + ")"
+                                : std::string(t_.effects_button) + " " + upper);
+  ImGui::PushID("effects");
+  MappingRow(r, 0, label, meter.Min.x - Px(16.0f), active, RowFocused(ImGui::GetID("##chip")));
+  Progress(meter, position, col::kChip, col::kAccent);
+  ChipLook look;
+  look.text = active ? "..." : assigned ? t_.whammy_calibrate_again : t_.whammy_calibrate;
+  look.listening = active;
+  ItemState state = MappingChip("##chip", chip, look);
+  ImGui::PopID();
+  mapping_rows_.push_back({ImGui::GetItemID(), ImGui::GetItemID()});
+  if (state.pressed && !active) {
+    StopListening();
+    listen.id = id;
+    listen.since = now;
+    listen.start = listen.still = axes;
+    listen.still_since.fill(now);
+  } else if (!active && assigned && ClearPressed(state)) {
     assignments = WithWhammyEntry(assignments, key, "");
     Changed();
   }
@@ -1556,6 +1704,7 @@ void App::ControlsPage(const ImRect& rect) {
       if (game::kHasWhammy && !drums && !gh3) {
         tips.push_back(t_.help_tip_whammy);
         tips.push_back(t_.help_tip_tilt);
+        tips.push_back(t_.help_tip_effects);
       }
       tips.push_back(t_.help_tip_this_controller);
       tips.push_back(t_.help_tip_fixed);
@@ -1604,6 +1753,7 @@ void App::ControlsPage(const ImRect& rect) {
     } else if (pad) {
       settings_.o.whammy_calibration = WithWhammyEntry(settings_.o.whammy_calibration, PadKey(pad->id), "");
       settings_.o.tilt_calibration = WithWhammyEntry(settings_.o.tilt_calibration, PadKey(pad->id), "");
+      settings_.o.effects_switch = WithWhammyEntry(settings_.o.effects_switch, PadKey(pad->id), "");
       std::string type_key = TypeKey(type);
       settings_.o.device_remap =
           WithDeviceLayout(settings_.o.device_remap, PadKey(pad->id), SourcesFor(settings_.o.gamepad_remap, type_key, false),

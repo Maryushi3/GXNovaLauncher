@@ -97,7 +97,7 @@ bool App::Busy() const {
   bool updating = update == Update::State::kDownloading || update == Update::State::kVerifying ||
                   update == Update::State::kInstalling;
   // focus_page_ waits for the page, which the first run's screens do not draw.
-  return listen_bind_ >= 0 || pad_listen_ >= 0 || song_listen_ >= 0 || whammy_cal_.step != WhammyCalibration::kOff ||
+  return listen_bind_ >= 0 || pad_listen_ >= 0 || song_listen_ >= 0 || effects_listen_.id || whammy_cal_.step != WhammyCalibration::kOff ||
          FocusRequested() ||
          Animating() ||
          (focus_page_ && !installing_) || controls_focus_mapping_ ||

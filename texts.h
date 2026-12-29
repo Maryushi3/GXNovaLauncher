@@ -535,6 +535,11 @@ struct Texts {
   const char* tilt_name;
   const char* tilt_step_hold;
   const char* tilt_step_release;
+  // The effects switch's row: assigned by moving it or pressing a button.
+  const char* effects_name;
+  const char* effects_step;
+  const char* effects_button;
+  const char* help_tip_effects;
   const char* help_tip_whammy;
   const char* help_tip_tilt;
   const char* help_tip_fixed;

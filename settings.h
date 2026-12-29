@@ -274,6 +274,8 @@ struct Options {
   std::string whammy_calibration;
   // The tilts assigned there: the SDK's gamepad_tilt_calibration (recomp change 72).
   std::string tilt_calibration;
+  // The guitars' effects switches assigned there: the SDK's gamepad_effects_switch, "controller=source".
+  std::string effects_switch;
 
   // Singing (game::kHasMicrophones, the Controls tab): the recording device of each of the game's USB microphones
   // (the SDK's usb_microphone_1 and _2, recomp change 55: a device's name, kSystemMicrophone for the system's default,
