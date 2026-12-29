@@ -310,6 +310,13 @@ struct Texts {
   const char* delete_iso;
   const char* review_settings;
   const char* iso_filter;  // the file dialog's filter
+  // The game's add-on (game::kAddOn), a step after the ISO.
+  const char* need_add_on_hint;
+  const char* add_on_text;  // %s: the add-on
+  const char* add_on_drop;
+  const char* add_on_page;  // a button: the page it is downloaded from
+  const char* add_on_valid;
+  const char* add_on_wrong;  // %s: the add-on
   const char* decimal_separator;  // in sizes (7,3 GB)
 
   // Errors.

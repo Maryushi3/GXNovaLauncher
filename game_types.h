@@ -225,6 +225,17 @@ struct ArtPart {
   float left, top, right, bottom;
 };
 
+// A mod the game is built with (game.h's kAddOn): a zip the player downloads from its own page and gives the first run
+// after the ISO, extracted over the disc's files. Its executable, at the zip's root under the disc executable's name, is
+// the one the recompiled code comes from, told by its CRC32.
+struct AddOn {
+  const char* name = "";  // empty: none
+  const char* step = "";  // its name among the first run's steps
+  const char* page = "";  // where the player downloads it
+  uint32_t executable_crc32 = 0;
+  uint64_t bytes = 0;  // its files, extracted
+};
+
 // How the DLC page gives the game its downloadable content (game.h's kDlcMode).
 enum class DlcMode {
   // The packages of a folder the player chooses are extracted into the game's content folder, each by the game itself
@@ -240,6 +251,8 @@ enum class DlcMode {
 // launcher::game hides the default here, because a qualified name (game::kArtTitleSize) finds a namespace's own
 // declaration before looking in the namespaces it uses; so the launcher's code names them qualified, always.
 namespace defaults {
+// The first run's add-on (AddOn): none.
+inline constexpr AddOn kAddOn{};
 // The Play page's title (kArtTitle) in dp: 96, the mockups'. Smaller where the launcher's display font makes the name
 // wider than in the game's mockup and it runs over the art (Band Hero's 84).
 inline constexpr float kArtTitleSize = 96.0f;

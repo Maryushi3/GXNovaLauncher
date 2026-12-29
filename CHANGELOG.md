@@ -2,6 +2,14 @@
 
 The launcher's versions (`launcher_version.h`). Each game shows its own version beside it.
 
+## Unreleased
+
+A mod the game is built with, installed by the first run (Rock Band 2 Deluxe):
+- `game::kAddOn` (game_types.h's `AddOn`, none by default): after the ISO the first run asks for the mod's zip, checks its
+  executable's CRC32 and extracts it over the disc's files. A folder with the disc's executable is asked for the zip only.
+
+The first run's main button takes Enter from the start: before, only after an arrow key.
+
 ## 3.44.0
 
 Guitar Hero III's layout in a game whose own controller code plays it (2026-12-06, The Beatles: Rock Band and Rock

@@ -521,7 +521,7 @@ class App {
   Update update_;
 
   // The first run (page_install.cpp): the game's files extracted from the player's ISO.
-  enum class InstallStep { kWelcome, kChooseIso, kExtracting, kDone };
+  enum class InstallStep { kWelcome, kChooseIso, kChooseAddOn, kExtracting, kDone };
   struct DialogResult {
     std::mutex mutex;
     std::optional<std::string> path;  // UTF-8
@@ -533,6 +533,15 @@ class App {
   }
   void ChooseIso(const std::string& path);
   void BrowseIso();
+  // The game's add-on (game::kAddOn): its zip, after the ISO; or alone, over the disc's files that are there.
+  void ChooseAddOn(const std::string& path);
+  void BrowseAddOn();
+  void AddOnStep(float x, float y, float width, float buttons_y, bool x_pressed, bool back_pressed);
+  void StartInstall();
+  std::string add_on_pending_;
+  std::future<AddOnCheck> add_on_check_;
+  std::optional<AddOnCheck> add_on_;
+  bool add_on_only_ = false;
   void PollInstall();
   std::string Gigabytes(uint64_t bytes) const;
   std::filesystem::path exe_dir_;

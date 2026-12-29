@@ -45,6 +45,19 @@ struct IsoCheck {
 // Reads the image and its executable (a few MB). Slow on a slow disk: run it off the UI thread.
 IsoCheck CheckIso(const std::filesystem::path& path);
 
+// Whether the game has an add-on (game::kAddOn).
+bool HasAddOn();
+// The disc's own executable is installed, not the add-on's: only the add-on is missing.
+bool OnlyAddOnMissing(const std::filesystem::path& exe_dir);
+
+struct AddOnCheck {
+  bool valid = false;
+  std::filesystem::path path;
+  uint64_t file_size = 0;
+};
+// Reads the zip and looks for the add-on's executable. Off the UI thread.
+AddOnCheck CheckAddOn(const std::filesystem::path& path);
+
 // Free bytes on the volume of `path`, or 0 if unknown.
 uint64_t FreeSpace(const std::filesystem::path& path);
 
@@ -63,13 +76,17 @@ class Extraction {
   ~Extraction();
   // Copies the image's files into `destination`, the disc executable last. Each file is written as name.part and
   // renamed when complete; a failed or cancelled extraction removes what it wrote.
-  void Start(const std::filesystem::path& iso_path, const iso::Image& image, const std::filesystem::path& destination);
+  // With `add_on` (a zip CheckAddOn took) its files go over the image's, its executable in place of the disc's; an empty
+  // `iso_path` installs the add-on alone, over the files that are there.
+  void Start(const std::filesystem::path& iso_path, const iso::Image& image, const std::filesystem::path& destination,
+             const std::filesystem::path& add_on = {});
   // Stops the extraction and waits for its thread.
   void Cancel();
   Progress Get() const;
 
  private:
-  void Run(std::filesystem::path iso_path, iso::Image image, std::filesystem::path destination);
+  void Run(std::filesystem::path iso_path, iso::Image image, std::filesystem::path destination,
+           std::filesystem::path add_on);
   void Fail(const std::string& path, unsigned long code);
 
   std::thread worker_;

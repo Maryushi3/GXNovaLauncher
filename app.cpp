@@ -72,6 +72,10 @@ App::App(Settings settings, uint32_t language)
   // The first run: the game's files are not there yet, or --launcher_first_run asks for it (to install again, or
   // to see it in a development build, whose game falls back to the repository's files).
   installing_ = !GameInstalled(exe_dir_) || std::wstring(GetCommandLineW()).find(L"--launcher_first_run") != std::wstring::npos;
+  if (OnlyAddOnMissing(exe_dir_)) {
+    installing_ = add_on_only_ = true;
+    install_step_ = InstallStep::kChooseAddOn;
+  }
   if (!installing_) {
     // The profiles first: the achievements' unlocks may be the profile's (page_profile.cpp).
     LoadProfiles();
@@ -112,7 +116,7 @@ bool App::Busy() const {
          character_scan_.valid() || character_import_ ||
          (game::kHighwayPreview && page_ == Page::kModsHighway) ||
          launcher::GameInputStatus() == launcher::GameInputState::kInstalling ||
-         (installing_ && (iso_check_.valid() || extraction_.Get().state == Extraction::State::kRunning));
+         (installing_ && (iso_check_.valid() || add_on_check_.valid() || extraction_.Get().state == Extraction::State::kRunning));
 }
 
 std::string App::BusyReasons() const {
@@ -147,7 +151,7 @@ std::string App::BusyReasons() const {
   add(mic_meter_.stream != nullptr, "the microphone's meter");
   add(preparing_, "compiling shaders");
   add(launcher::GameInputStatus() == launcher::GameInputState::kInstalling, "GameInput's installer");
-  add(installing_ && (iso_check_.valid() || extraction_.Get().state == Extraction::State::kRunning), "the install");
+  add(installing_ && (iso_check_.valid() || add_on_check_.valid() || extraction_.Get().state == Extraction::State::kRunning), "the install");
   return reasons;
 }
 
@@ -735,6 +739,8 @@ bool App::OnEvent(const SDL_Event& event) {
       // An ISO dropped on the window, on the first run's ISO step.
       if (installing_ && install_step_ == InstallStep::kChooseIso && event.drop.data) {
         ChooseIso(event.drop.data);
+      } else if (installing_ && install_step_ == InstallStep::kChooseAddOn && event.drop.data) {
+        ChooseAddOn(event.drop.data);
       }
       // A folder dropped on the DLC page: the DLC folder (kFolder), or searched for packages to install (kInstall).
       if (!installing_ && page_ == Page::kDlc && event.drop.data) {

@@ -72,6 +72,49 @@ void App::BrowseIso() {
       holder, window_, filters, 1, nullptr, false);
 }
 
+void App::ChooseAddOn(const std::string& path) {
+  if (add_on_check_.valid()) {
+    return;  // one check at a time
+  }
+  install_error_.clear();
+  add_on_.reset();
+  std::filesystem::path file(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()));
+  add_on_pending_ = Utf8(file.filename());
+  add_on_check_ = std::async(std::launch::async, CheckAddOn, file);
+}
+
+void App::BrowseAddOn() {
+  static SDL_DialogFileFilter filters[1];
+  filters[0] = {"ZIP", "zip"};
+  auto* holder = new std::shared_ptr<DialogResult>(dialog_);  // as BrowseIso's
+  SDL_ShowOpenFileDialog(
+      [](void* userdata, const char* const* files, int) {
+        auto* result = static_cast<std::shared_ptr<DialogResult>*>(userdata);
+        if (files && files[0]) {
+          std::lock_guard lock((*result)->mutex);
+          (*result)->path = files[0];
+        }
+        delete result;
+      },
+      holder, window_, filters, 1, nullptr, false);
+}
+
+void App::StartInstall() {
+  const iso::Image image = add_on_only_ ? iso::Image{} : iso_->image;
+  const std::filesystem::path add_on = HasAddOn() ? add_on_->path : std::filesystem::path{};
+  uint64_t free = FreeSpace(exe_dir_);
+  uint64_t needed = image.total_bytes + (add_on.empty() ? 0 : game::kAddOn.bytes) + 64ull * 1024 * 1024;
+  if (free && free < needed) {
+    install_error_ = Format(t_.no_space, Gigabytes(needed), Gigabytes(free));
+    return;
+  }
+  install_error_.clear();
+  rate_ = 0.0;
+  rate_time_ = {};
+  extraction_.Start(add_on_only_ ? std::filesystem::path{} : iso_->path, image, exe_dir_ / "assets", add_on);
+  SetStep(InstallStep::kExtracting);
+}
+
 void App::PollInstall() {
   {
     std::optional<std::string> chosen;
@@ -81,7 +124,13 @@ void App::PollInstall() {
     }
     if (chosen && install_step_ == InstallStep::kChooseIso) {
       ChooseIso(*chosen);
+    } else if (chosen && install_step_ == InstallStep::kChooseAddOn) {
+      ChooseAddOn(*chosen);
     }
+  }
+  if (add_on_check_.valid() && add_on_check_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    add_on_ = add_on_check_.get();
+    step_changed_ = true;
   }
   if (iso_check_.valid() && iso_check_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     iso_ = iso_check_.get();
@@ -125,10 +174,11 @@ void App::InstallScreen(ImVec2 size) {
   bool x_pressed = !popup && ButtonPressed(PadButton::kX);
   // The step's main button gets the focus when the step appears (the controller starts there).
   // (Through RequestFocus: it waits until A or Enter, still down on the button that changed the step, is up.)
-  auto default_focus = [this] {
+  // Not for the button that has just gone on to another step: the focus is that step's.
+  auto default_focus = [this, step = install_step_] {
     ImGui::SetItemDefaultFocus();
-    if (step_changed_) {
-      RequestFocus(ImGui::GetItemID(), gamepad_used_ || SDL_HasGamepad());
+    if (step_changed_ && install_step_ == step) {
+      RequestFocus(ImGui::GetItemID());  // shown: without it Enter, which the button names, does nothing
       step_changed_ = false;
     }
   };
@@ -172,12 +222,16 @@ void App::InstallScreen(ImVec2 size) {
               own.welcome_text ? own.welcome_text : t_.welcome_text, col::kText);
       y += Px(22.0f);
       // What it needs: the ISO, where it goes, the space.
-      bool enough = FreeSpace(exe_dir_) >= game::kInstalledBytes;
+      const uint64_t installed_bytes = game::kInstalledBytes + game::kAddOn.bytes;
+      bool enough = FreeSpace(exe_dir_) >= installed_bytes;
       hairline();
       fact(Icon::kDisc, t_.need_iso, Format(t_.need_iso_hint, game::kName), col::kTextMuted);
+      if (HasAddOn()) {
+        fact(Icon::kUpload, game::kAddOn.name, t_.need_add_on_hint, col::kTextMuted);
+      }
       fact(Icon::kFolder, t_.install_here, Format(t_.install_here_hint, game::kRecompExecutable), col::kTextMuted);
       fact(Icon::kDrive, t_.need_space,
-           Format(t_.need_space_hint, Gigabytes(game::kInstalledBytes), Gigabytes(FreeSpace(exe_dir_))),
+           Format(t_.need_space_hint, Gigabytes(installed_bytes), Gigabytes(FreeSpace(exe_dir_))),
            enough ? col::kTextMuted : col::kError);
       constexpr Type kNote{Font::kRegular, 14};
       float note_height = DrawParagraph(kNote, ImVec2(0, 0), width, 1.4f, 0, t_.own_copy, false);
@@ -327,17 +381,12 @@ void App::InstallScreen(ImVec2 size) {
       KeyButtonSpec extract_spec = primary;
       extract_spec.type = Type{Font::kDisplaySemiBold, 22, 0.02f};
       extract_spec.height = 56;
-      if (KeyButton("##extract", ImVec2(x + Px(2.0f), buttons_y + Px(8.0f)), extract_spec, t_.extract, valid).pressed) {
-        uint64_t free = FreeSpace(exe_dir_);
-        uint64_t needed = iso_->image.total_bytes + 64ull * 1024 * 1024;
-        if (free && free < needed) {
-          install_error_ = Format(t_.no_space, Gigabytes(needed), Gigabytes(free));
+      const char* extract_label = HasAddOn() ? t_.continue_label : t_.extract;  // the add-on's step comes first
+      if (KeyButton("##extract", ImVec2(x + Px(2.0f), buttons_y + Px(8.0f)), extract_spec, extract_label, valid).pressed) {
+        if (HasAddOn()) {
+          SetStep(InstallStep::kChooseAddOn);
         } else {
-          install_error_.clear();
-          rate_ = 0.0;
-          rate_time_ = {};
-          extraction_.Start(iso_->path, iso_->image, exe_dir_ / "assets");
-          SetStep(InstallStep::kExtracting);
+          StartInstall();
         }
       }
       if (valid) {
@@ -345,11 +394,17 @@ void App::InstallScreen(ImVec2 size) {
       }
       ButtonSpec back = ghost;
       back.height = 44;
-      if (Button("##back", ImVec2(x + Px(2.0f) + KeyButtonWidth(extract_spec, t_.extract) + Px(20.0f), buttons_y + Px(14.0f)),
+      if (Button("##back", ImVec2(x + Px(2.0f) + KeyButtonWidth(extract_spec, extract_label) + Px(20.0f), buttons_y + Px(14.0f)),
                  back, t_.back) ||
           back_pressed) {
         SetStep(InstallStep::kWelcome);
       }
+      break;
+    }
+
+    case InstallStep::kChooseAddOn: {
+      heading(game::kAddOn.name, Format(t_.add_on_text, game::kAddOn.name), col::kText);
+      AddOnStep(x, y + Px(26.0f), width, buttons_y, x_pressed, back_pressed);
       break;
     }
 
@@ -396,7 +451,10 @@ void App::InstallScreen(ImVec2 size) {
       hairline();
       fact(Icon::kFolder, t_.current_file, done || progress.current.empty() ? "\xE2\x80\x94" : progress.current,
            col::kTextMuted);
-      fact(Icon::kCheck, "", Format(t_.iso_verified, game::kName), col::kTextMuted);
+      fact(Icon::kCheck, "",
+           add_on_only_ ? std::string(t_.add_on_valid) + " \xC2\xB7 " + game::kAddOn.name
+                        : Format(t_.iso_verified, game::kName),
+           col::kTextMuted);
 
       if (done) {
         if (KeyButton("##continue", ImVec2(x + Px(2.0f), buttons_y), primary, t_.continue_label).pressed) {
@@ -408,14 +466,14 @@ void App::InstallScreen(ImVec2 size) {
         }
       } else if (failed) {
         if (Button("##back", ImVec2(x + Px(2.0f), ghost_y()), ghost, t_.back) || back_pressed) {
-          SetStep(InstallStep::kChooseIso);
+          SetStep(HasAddOn() ? InstallStep::kChooseAddOn : InstallStep::kChooseIso);
         }
         default_focus();
       } else {
         ButtonSpec cancel{ButtonKind::kDanger, Type{Font::kSemiBold, 16}, 48, 24, 12};
         if (Button("##cancel", ImVec2(x + Px(2.0f), ghost_y()), cancel, t_.cancel_install) || back_pressed) {
           extraction_.Cancel();
-          SetStep(InstallStep::kChooseIso);
+          SetStep(HasAddOn() ? InstallStep::kChooseAddOn : InstallStep::kChooseIso);
         }
       }
       break;
@@ -456,6 +514,84 @@ void App::InstallScreen(ImVec2 size) {
   }
 
   Chrome(size);
+}
+
+// The add-on's zip: the drop zone with Browse and the page it is downloaded from, then the file, checked.
+void App::AddOnStep(float x, float y, float width, float buttons_y, bool x_pressed, bool back_pressed) {
+  // Not for the button that has just gone on to another step: the focus is that step's.
+  auto default_focus = [this, step = install_step_] {
+    ImGui::SetItemDefaultFocus();
+    if (step_changed_ && install_step_ == step) {
+      RequestFocus(ImGui::GetItemID());  // shown: without it Enter, which the button names, does nothing
+      step_changed_ = false;
+    }
+  };
+  auto hairline = [&] { FillRect(ImRect(ImVec2(x, y), ImVec2(x + width, y + Snap(Px(1.0f)))), col::kHairline); };
+  const bool checking = add_on_check_.valid();
+  const bool valid = !checking && add_on_ && add_on_->valid;
+  bool browse_pressed = x_pressed;
+
+  constexpr Type kDrop{Font::kSemiBold, 17};
+  ImRect zone(ImVec2(x, y), ImVec2(x + width, y + Px(170.0f)));
+  DashedRect(zone, col::kOutline, 16.0f, 6.0f, 4.0f);
+  float zy = zone.Min.y + Px(20.0f);
+  DrawIcon(Icon::kUpload, ImVec2(zone.GetCenter().x - Px(16.0f), zy), 32.0f, col::kTextMuted, 1.75f);
+  zy += Px(32.0f) + Px(8.0f);
+  DrawLabel(kDrop, ImVec2(zone.GetCenter().x - MeasureText(kDrop, t_.add_on_drop).x * 0.5f, zy), col::kText, t_.add_on_drop);
+  zy += LineHeight(kDrop) + Px(14.0f);
+  KeyButtonSpec browse{valid ? KeyLook::kGhost : KeyLook::kPrimary, valid ? 'X' : 'A',
+                       Type{Font::kDisplaySemiBold, 20, 0.02f}, 48, 22, 12, 24, 12};
+  ButtonSpec page{ButtonKind::kGhost, Type{Font::kSemiBold, 16}, 48, 20, 12};
+  const float browse_width = KeyButtonWidth(browse, t_.browse_file);
+  const float page_width = MeasureText(page.type, t_.add_on_page).x + Px(40.0f);
+  const float left = zone.GetCenter().x - (browse_width + Px(12.0f) + page_width) * 0.5f;
+  if (KeyButton("##browse_add_on", ImVec2(left, zy), browse, t_.browse_file, !checking).pressed) browse_pressed = true;
+  if (!valid && !checking) default_focus();
+  if (Button("##add_on_page", ImVec2(left + browse_width + Px(12.0f), zy), page, t_.add_on_page)) {
+    AskOpenUrl(game::kAddOn.page);
+  }
+  y = zone.Max.y + Px(18.0f);
+
+  if (checking || add_on_) {
+    constexpr Type kName{Font::kSemiBold, 16};
+    constexpr Type kSub{Font::kRegular, 14};
+    hairline();
+    const float tx = x + Px(22.0f) + Px(14.0f);
+    const float text_width = x + width - tx;
+    const std::string name = checking ? add_on_pending_ : Utf8(add_on_->path.filename());
+    const std::string sub = checking ? std::string(t_.checking_iso)
+                            : valid  ? std::string(t_.add_on_valid)
+                                     : Format(t_.add_on_wrong, game::kAddOn.name);
+    const float sub_height = DrawParagraph(kSub, ImVec2(0, 0), text_width, 1.4f, 0, sub, false);
+    const float height = Px(14.0f) * 2.0f + LineHeight(kName) + Px(2.0f) + sub_height;
+    if (!checking) {
+      DrawIcon(valid ? Icon::kCheck : Icon::kAlert, ImVec2(x, y + Px(16.0f)), 22.0f, valid ? col::kSuccess : col::kError, 2.2f);
+    }
+    DrawLabel(kName, ImVec2(tx, y + Px(14.0f)), col::kText, Ellipsize(kName, name, text_width));
+    DrawParagraph(kSub, ImVec2(tx, y + Px(14.0f) + LineHeight(kName) + Px(2.0f)), text_width, 1.4f, col::kTextMuted, sub);
+    y += height;
+    hairline();
+  }
+  if (!install_error_.empty()) {
+    DrawParagraph(Type{Font::kRegular, 14}, ImVec2(x, y + Px(12.0f)), width, 1.4f, col::kError, install_error_);
+  }
+  if (browse_pressed && !checking) BrowseAddOn();
+
+  KeyButtonSpec extract{KeyLook::kPrimary, 'A', Type{Font::kDisplaySemiBold, 22, 0.02f}, 56, 26, 14, 28, 14};
+  if (KeyButton("##extract_add_on", ImVec2(x + Px(2.0f), buttons_y + Px(8.0f)), extract, t_.extract, valid).pressed) {
+    StartInstall();
+  }
+  if (valid) default_focus();
+  ButtonSpec back{ButtonKind::kGhost, Type{Font::kSemiBold, 16}, 44, 24, 12};
+  if (Button("##back_add_on", ImVec2(x + Px(2.0f) + KeyButtonWidth(extract, t_.extract) + Px(20.0f), buttons_y + Px(14.0f)),
+             back, add_on_only_ ? t_.quit : t_.back) ||
+      back_pressed) {
+    if (add_on_only_) {
+      AskQuit();
+    } else {
+      SetStep(InstallStep::kChooseIso);
+    }
+  }
 }
 
 }  // namespace launcher

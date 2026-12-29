@@ -325,22 +325,28 @@ void App::Header(const ImRect& rect) {
 void App::InstallSteps(const ImRect& rect, float left, float right) {
   // Launcher 3.18 (the mockup's board 22): each step a numbered circle and its name in the tabs' type; the current one
   // white with the accent under it as a tab's, one done a check on the chips' grey; hairlines between them.
-  const char* names[] = {t_.step_welcome, t_.step_iso, t_.step_install, t_.step_done};
+  std::vector<const char*> names = {t_.step_welcome, t_.step_iso, t_.step_install, t_.step_done};
   int current = int(install_step_);
+  if (HasAddOn()) {
+    names.insert(names.begin() + 2, game::kAddOn.step);
+  } else if (install_step_ > InstallStep::kChooseAddOn) {
+    --current;
+  }
+  const int count = int(names.size());
   constexpr Type kName{Font::kDisplayMedium, 17, 0.02f};
   constexpr Type kNumber{Font::kSemiBold, 14};
   constexpr float kCircle = 28.0f;
   constexpr float kLine = 34.0f;
   constexpr float kGap = 6.0f;
   float width = 0.0f;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < count; ++i) {
     width += Px(6.0f) * 2.0f + Px(kCircle) + Px(10.0f) + MeasureText(kName, names[i]).x;
-    if (i < 3) width += Px(kGap) * 2.0f + Px(kLine);
+    if (i < count - 1) width += Px(kGap) * 2.0f + Px(kLine);
   }
   float x = Snap(std::max(left, rect.GetCenter().x - width * 0.5f));
   float cy = rect.GetCenter().y;
   ImDrawList* draw = ImGui::GetWindowDrawList();
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < count; ++i) {
     bool done = i < current;
     bool now = i == current;
     float step_left = x;
@@ -364,7 +370,7 @@ void App::InstallSteps(const ImRect& rect, float left, float right) {
       FillRect(ImRect(ImVec2(step_left, rect.Max.y - Px(3.0f)), ImVec2(x, rect.Max.y)), col::kAccent, 3.0f,
                ImDrawFlags_RoundCornersTop);
     }
-    if (i < 3) {
+    if (i < count - 1) {
       x += Px(kGap);
       FillRect(ImRect(ImVec2(x, cy), ImVec2(x + Px(kLine), cy + Snap(Px(1.0f)))), col::kOutline);
       x += Px(kLine) + Px(kGap);
@@ -492,12 +498,21 @@ std::vector<App::Hint> App::PageHints() const {
         // A presses the step's main button: Browse until the file is valid, then Extract (X browses again); after a
         // wrong file, "Choose another file".
         if (iso_ && !iso_check_.valid() && iso_->result == IsoCheck::Result::kValid) {
-          return {{HintKey::kA, t_.extract}, {HintKey::kX, t_.browse_file}, {HintKey::kB, t_.back}};
+          return {{HintKey::kA, HasAddOn() ? t_.continue_label : t_.extract},
+                  {HintKey::kX, t_.browse_file},
+                  {HintKey::kB, t_.back}};
         }
         if (iso_ && !iso_check_.valid()) {
           return {{HintKey::kA, t_.choose_other}, {HintKey::kB, t_.back}};
         }
         return {{HintKey::kA, t_.browse_file}, {HintKey::kB, t_.back}};
+      case InstallStep::kChooseAddOn: {
+        const char* back = add_on_only_ ? t_.quit : t_.back;
+        if (add_on_ && !add_on_check_.valid() && add_on_->valid) {
+          return {{HintKey::kA, t_.extract}, {HintKey::kX, t_.browse_file}, {HintKey::kB, back}};
+        }
+        return {{HintKey::kA, t_.browse_file}, {HintKey::kB, back}};
+      }
       case InstallStep::kExtracting:
         if (extraction == Extraction::State::kRunning) {
           return {{HintKey::kB, t_.cancel_install}};

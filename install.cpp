@@ -10,11 +10,14 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string_view>
 #include <vector>
 
 #include "game.h"
+#include "zip.h"
 
 namespace launcher {
 namespace {
@@ -63,6 +66,17 @@ struct Handle {
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
   }
 };
+
+// A zip's names are written under the game's folder only.
+bool SafeName(const std::string& name) {
+  if (name.empty() || name.front() == '/' || name.find(':') != std::string::npos) return false;
+  for (const auto& part : FromUtf8(name)) {
+    if (part == L"..") return false;
+  }
+  return true;
+}
+
+bool IsExecutable(const std::string& name) { return _stricmp(name.c_str(), game::kDiscExecutable) == 0; }
 
 }  // namespace
 
@@ -140,6 +154,33 @@ IsoCheck CheckIso(const std::filesystem::path& path) {
   return check;
 }
 
+bool HasAddOn() { return game::kAddOn.name[0] != '\0'; }
+
+bool OnlyAddOnMissing(const std::filesystem::path& exe_dir) {
+  if (!HasAddOn()) return false;
+  std::ifstream file(exe_dir / "assets" / game::kDiscExecutable, std::ios::binary);
+  if (!file) return false;
+  std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  return iso::Crc32(data.data(), data.size()) == game::kExecutableCrc32;
+}
+
+AddOnCheck CheckAddOn(const std::filesystem::path& path) {
+  AddOnCheck check;
+  check.path = path;
+  std::error_code ec;
+  check.file_size = std::filesystem::file_size(path, ec);
+  zip::Archive archive;
+  std::string error;
+  if (ec || !archive.Open(path, &error)) return check;
+  bool executable = false;
+  for (const zip::Entry& entry : archive.entries()) {
+    if (!SafeName(entry.name)) return check;
+    executable |= IsExecutable(entry.name) && entry.crc == game::kAddOn.executable_crc32;
+  }
+  check.valid = executable;
+  return check;
+}
+
 uint64_t FreeSpace(const std::filesystem::path& path) {
   ULARGE_INTEGER available;
   return GetDiskFreeSpaceExW(path.c_str(), &available, nullptr, nullptr) ? available.QuadPart : 0;
@@ -148,16 +189,16 @@ uint64_t FreeSpace(const std::filesystem::path& path) {
 Extraction::~Extraction() { Cancel(); }
 
 void Extraction::Start(const std::filesystem::path& iso_path, const iso::Image& image,
-                       const std::filesystem::path& destination) {
+                       const std::filesystem::path& destination, const std::filesystem::path& add_on) {
   Cancel();
   cancel_ = false;
   {
     std::lock_guard lock(mutex_);
     progress_ = {};
     progress_.state = State::kRunning;
-    progress_.total = image.total_bytes;
+    progress_.total = image.total_bytes + (add_on.empty() ? 0 : game::kAddOn.bytes);
   }
-  worker_ = std::thread(&Extraction::Run, this, iso_path, image, destination);
+  worker_ = std::thread(&Extraction::Run, this, iso_path, image, destination, add_on);
 }
 
 void Extraction::Cancel() {
@@ -177,13 +218,17 @@ void Extraction::Fail(const std::string& path, unsigned long code) {
   progress_.error = SystemMessage(code);
 }
 
-void Extraction::Run(std::filesystem::path iso_path, iso::Image image, std::filesystem::path destination) {
+void Extraction::Run(std::filesystem::path iso_path, iso::Image image, std::filesystem::path destination,
+                     std::filesystem::path add_on) {
   // The disc executable last: assets\default.xex appears only when everything else is there.
   std::stable_sort(image.files.begin(), image.files.end(), [](const iso::File& a, const iso::File& b) {
     bool a_last = _stricmp(a.path.c_str(), game::kDiscExecutable) == 0;
     bool b_last = _stricmp(b.path.c_str(), game::kDiscExecutable) == 0;
     return a_last != b_last ? b_last : a.offset < b.offset;  // otherwise in disc order, for sequential reads
   });
+
+  // The add-on's executable takes the disc's place.
+  if (!add_on.empty()) std::erase_if(image.files, [](const iso::File& f) { return IsExecutable(f.path); });
 
   std::vector<std::filesystem::path> written;
   std::filesystem::path partial;
@@ -199,9 +244,11 @@ void Extraction::Run(std::filesystem::path iso_path, iso::Image image, std::file
   };
 
   Handle source;
-  source.h = CreateFileW(iso_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                         FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-  if (source.h == INVALID_HANDLE_VALUE) {
+  if (!iso_path.empty()) {
+    source.h = CreateFileW(iso_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  }
+  if (!iso_path.empty() && source.h == INVALID_HANDLE_VALUE) {
     Fail(Utf8(iso_path.wstring()), GetLastError());
     return;
   }
@@ -281,6 +328,71 @@ void Extraction::Run(std::filesystem::path iso_path, iso::Image image, std::file
     }
     partial.clear();
     written.push_back(target);
+  }
+  if (!add_on.empty()) {
+    zip::Archive archive;
+    std::string error;
+    std::vector<uint8_t> data;
+    auto fail = [&](const std::string& path, const std::string& message) {
+      undo();
+      std::lock_guard lock(mutex_);
+      progress_.state = State::kFailed;
+      progress_.error_path = path;
+      progress_.error = message;
+    };
+    if (!archive.Open(add_on, &error)) {
+      fail(Utf8(add_on.wstring()), error);
+      return;
+    }
+    // Its executable last, as the disc's.
+    std::vector<zip::Entry> entries = archive.entries();
+    std::stable_partition(entries.begin(), entries.end(), [](const zip::Entry& e) { return !IsExecutable(e.name); });
+    for (const zip::Entry& entry : entries) {
+      if (entry.directory()) continue;
+      if (cancel_) {
+        undo();
+        std::lock_guard lock(mutex_);
+        progress_.state = State::kCancelled;
+        return;
+      }
+      {
+        std::lock_guard lock(mutex_);
+        progress_.current = entry.name;
+      }
+      if (!SafeName(entry.name) || !archive.Extract(entry, data, &error)) {
+        fail(entry.name, error.empty() ? entry.name : error);
+        return;
+      }
+      std::filesystem::path target = destination / FromUtf8(entry.name);
+      partial = target;
+      partial += L".part";
+      std::filesystem::create_directories(target.parent_path(), ec);
+      {
+        Handle out;
+        out.h = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        DWORD wrote = 0;
+        if (out.h == INVALID_HANDLE_VALUE ||
+            !WriteFile(out.h, data.data(), DWORD(data.size()), &wrote, nullptr) || wrote != data.size()) {
+          const DWORD code = GetLastError();
+          if (out.h != INVALID_HANDLE_VALUE) CloseHandle(out.h);
+          out.h = INVALID_HANDLE_VALUE;
+          fail(Utf8(target.wstring()), SystemMessage(code));
+          return;
+        }
+      }
+      // A file that was there before is not this extraction's to remove.
+      const bool there = std::filesystem::exists(target, ec);
+      if (!MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        const DWORD code = GetLastError();
+        fail(Utf8(target.wstring()), SystemMessage(code));
+        return;
+      }
+      partial.clear();
+      if (!there) written.push_back(target);
+      done += entry.size;
+      std::lock_guard lock(mutex_);
+      progress_.done = done;
+    }
   }
   std::lock_guard lock(mutex_);
   progress_.current.clear();
