@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cwchar>
 #include <map>
@@ -68,8 +69,9 @@ struct DlcRow {
 
 // A group of the list: the packages made for one game (by the header's title ID), or the extracted copies.
 constexpr uint64_t kInstalledGroup = uint64_t(1) << 32;
+constexpr uint64_t kImportedGroup = uint64_t(2) << 32;  // other games' songs (song_import.h)
 struct DlcGroup {
-  uint64_t key = 0;  // the title ID, or kInstalledGroup
+  uint64_t key = 0;  // the title ID, kInstalledGroup or kImportedGroup
   bool installed = false;
   std::string name;
   std::map<std::string, int> names;  // its game's names in the headers, and how often
@@ -116,7 +118,11 @@ void App::ReadDlcLibrary() {
 void App::ListDlc() {
   dlc_listed_ = true;
   if (!dlc_listing_.valid()) {
-    dlc_listing_ = std::async(std::launch::async, ListInstalledDlc, exe_dir_);
+    const bool importing = song_import_.Get().state == SongImport::State::kRunning;
+    dlc_listing_ = std::async(std::launch::async, [exe_dir = exe_dir_, importing] {
+      if (!importing) SongImport::Mend(exe_dir);
+      return ListInstalledDlc(exe_dir);
+    });
   } else {
     dlc_relist_ = true;  // a change while one is read: read again after it
   }
@@ -145,9 +151,11 @@ void App::PollDlcFolder() {
   // Read when the launcher opens, not only when the page is shown: the DLC folder's new packages are in the game's list,
   // and a package the game does not read (game::kDlcRule) is off before the player presses Play.
   if (!dlc_listed_) {
+    song_importer_ = SongImport::Available(exe_dir_);
     ListDlc();
     ReadDlcLibrary();
   }
+  PollSongImport();
   {
     std::optional<std::string> chosen;
     {
@@ -184,6 +192,140 @@ void App::PollDlcFolder() {
     ListDlc();
     ReadDlcLibrary();
   }
+}
+
+void App::ImportSongs(std::vector<std::filesystem::path> libraries) {
+  song_import_text_.clear();
+  song_import_error_ = false;
+  song_import_failed_ = 0;
+  song_import_.Start(exe_dir_, std::move(libraries));
+}
+
+void App::PollSongImport() {
+  {
+    std::optional<std::string> chosen;
+    {
+      std::lock_guard lock(song_import_dialog_->mutex);
+      chosen.swap(song_import_dialog_->path);
+    }
+    if (chosen) ImportSongs({std::filesystem::path(Wide(*chosen))});
+  }
+  const SongImport::Progress p = song_import_.Get();
+  if (p.state == SongImport::State::kDone) {
+    char text[512];
+    song_import_error_ = !p.cancelled && !p.error.empty();
+    if (p.cancelled) {
+      song_import_text_ = t_.dlc_import_cancelled;
+    } else if (p.error == "none") {
+      song_import_text_ = t_.dlc_import_none;
+    } else if (p.error == "write") {
+      song_import_text_ = t_.dlc_import_write;
+    } else if (p.error == "busy") {
+      song_import_text_ = t_.dlc_import_busy;
+    } else if (p.error == "running") {
+      song_import_text_ = t_.dlc_import_running;
+    } else if (!p.error.empty()) {
+      std::snprintf(text, sizeof(text), t_.dlc_import_failed, p.detail.c_str());
+      song_import_text_ = text;
+    } else {
+      if (p.added || p.gone) {
+        std::snprintf(text, sizeof(text), t_.dlc_import_done, p.songs, p.added, p.gone);
+      } else {
+        std::snprintf(text, sizeof(text), t_.dlc_import_same, p.songs);
+      }
+      song_import_text_ = text;
+      song_import_failed_ = p.failed;
+    }
+    song_import_.Reset();
+    ListDlc();
+  }
+  if (play_after_import_ && p.state != SongImport::State::kRunning) {
+    play_after_import_ = false;
+    result_ = Result::kPlay;
+  }
+}
+
+// The row over the list: what it is for (or how the last import went) with its buttons, or how far the import is with Stop.
+float App::SongImportRow(ImVec2 pos, float width, std::array<ImGuiID, 2>* ids) {
+  constexpr Type kName{Font::kSemiBold, 16};
+  constexpr Type kSmall{Font::kRegular, 14};
+  const float height = Px(48.0f);
+  const float right = pos.x + width;
+  const ButtonSpec spec{ButtonKind::kGhost, Type{Font::kSemiBold, 14}, 40, 16, 10};
+  const float button_y = pos.y + (height - Px(40.0f)) * 0.5f;
+  const SongImport::Progress p = song_import_.Get();
+  // The first button keeps its name, and so the focus, when Import becomes Stop.
+  if (p.state != SongImport::State::kIdle) {
+    const float button_width = ButtonWidth(spec, t_.dlc_import_cancel);
+    if (Button("##dlc_import", ImVec2(right - button_width, button_y), spec, t_.dlc_import_cancel, !p.finishing)) {
+      song_import_.Cancel();
+    }
+    *ids = {ImGui::GetItemID(), ImGui::GetItemID()};
+    const float text_width = width - button_width - Px(20.0f);
+    char text[128];
+    std::snprintf(text, sizeof(text), t_.dlc_import_progress, std::min(p.done + 1, p.total), p.total);
+    const char* label = p.finishing ? t_.dlc_import_finishing : p.total ? text : t_.dlc_import_looking;
+    DrawLabel(kName, pos, col::kText, Ellipsize(kName, label, text_width));
+    if (p.total && !p.finishing) {
+      DrawLabel(kSmall, ImVec2(pos.x, pos.y + LineHeight(kName)), col::kTextDim, Ellipsize(kSmall, p.current, text_width));
+    }
+    const float bar_y = pos.y + height;
+    Progress(ImRect(ImVec2(pos.x, bar_y), ImVec2(pos.x + text_width, bar_y + Px(4.0f))),
+             p.finishing ? 1.0f : p.total ? float(p.done) / float(p.total) : 0.0f, col::kChip, col::kAccent);
+    return height + Px(4.0f);
+  }
+  std::vector<std::filesystem::path> imported;
+  if (dlc_installed_) {
+    for (const InstalledDlc& d : *dlc_installed_) {
+      if (!d.import_library.empty()) imported.push_back(d.import_library);
+    }
+  }
+  const float import_width = ButtonWidth(spec, t_.dlc_import);
+  const float again_width = imported.empty() ? 0.0f : ButtonWidth(spec, t_.dlc_import_again) + Px(10.0f);
+  const float import_x = right - again_width - import_width;
+  if (Button("##dlc_import", ImVec2(import_x, button_y), spec, t_.dlc_import)) {
+    auto* holder = new std::shared_ptr<DialogResult>(song_import_dialog_);  // as BrowseDlc
+    SDL_ShowOpenFolderDialog(
+        [](void* userdata, const char* const* folders, int) {
+          auto* result = static_cast<std::shared_ptr<DialogResult>*>(userdata);
+          if (folders && folders[0]) {
+            std::lock_guard lock((*result)->mutex);
+            (*result)->path = folders[0];
+          }
+          delete result;
+        },
+        holder, window_, nullptr, false);
+  }
+  *ids = {ImGui::GetItemID(), ImGui::GetItemID()};
+  if (!imported.empty()) {
+    if (Button("##dlc_import_again", ImVec2(right - again_width + Px(10.0f), button_y), spec, t_.dlc_import_again)) {
+      ImportSongs(std::move(imported));
+    }
+    (*ids)[1] = ImGui::GetItemID();
+  }
+  const float text_width = import_x - Px(20.0f) - pos.x;
+  std::string text = song_import_text_.empty() ? t_.dlc_import_text : song_import_text_;
+  if (song_import_failed_) {
+    char failed[128];
+    std::snprintf(failed, sizeof(failed), t_.dlc_import_failed_songs, song_import_failed_);
+    text += std::string(" ") + failed;
+  }
+  const ImU32 color = song_import_error_ ? col::kError : song_import_text_.empty() ? col::kTextDim : col::kTextMuted;
+  const float text_height = DrawParagraph(kSmall, ImVec2(0, 0), text_width, 1.3f, 0, text, false);
+  const float link_height = song_import_failed_ ? LineHeight(kSmall) + Px(4.0f) : 0.0f;
+  const float row_height = std::max(height, text_height + link_height);
+  const float y = pos.y + (row_height - text_height - link_height) * 0.5f;
+  DrawParagraph(kSmall, ImVec2(pos.x, y), text_width, 1.3f, color, text);
+  if (song_import_failed_ && Link("##dlc_import_which", ImVec2(pos.x, y + text_height + Px(4.0f)), t_.dlc_import_which)) {
+    std::vector<std::string> songs = SongsNotImported(exe_dir_);
+    constexpr size_t kMost = 12;
+    if (songs.size() > kMost) {
+      songs.resize(kMost);
+      songs.push_back("\xE2\x80\xA6");
+    }
+    OpenInfo(t_.dlc_group_imported, t_.dlc_import_failed_title, "", std::move(songs));
+  }
+  return row_height;
 }
 
 // The text cut in its middle to fit `width` pixels ("G:\dev\…\launcher_shots\DLC"): a path keeps its drive and its last
@@ -432,7 +574,7 @@ void App::DlcFolderPage(const ImRect& rect) {
     if (dlc_installed_) {
       for (size_t i = 0; i < dlc_installed_->size(); ++i) {
         const InstalledDlc& d = (*dlc_installed_)[i];
-        DlcGroup& group = group_for(kInstalledGroup);
+        DlcGroup& group = group_for(d.import_library.empty() ? kInstalledGroup : kImportedGroup);
         group.installed = true;
         group.rows.push_back({false, i, &d.display_name, d.bytes, d.on, d.fits, copies.count(d.folder) != 0});
       }
@@ -450,7 +592,7 @@ void App::DlcFolderPage(const ImRect& rect) {
       // their headers, The Beatles: Rock Band's "Rock Band 3"), else the one its headers give most (they spell it
       // several ways), else the title ID.
       if (group.installed) {
-        group.name = t_.dlc_group_installed;
+        group.name = group.key == kImportedGroup ? t_.dlc_group_imported : t_.dlc_group_installed;
       } else if (uint32_t(group.key) == game::kTitleId) {
         group.name = game::kName;
       } else if (!group.names.empty()) {
@@ -485,6 +627,19 @@ void App::DlcFolderPage(const ImRect& rect) {
       DrawLabel(kSmall, ImVec2(x, y), col::kTextDim, Ellipsize(kSmall, where, width));
       y += LineHeight(kSmall);
     }
+    std::array<ImGuiID, 2> import_ids{};
+    if (song_importer_) {
+      y += Px(12.0f);
+      y += SongImportRow(ImVec2(x, y), width, &import_ids);
+      // Left from it back to the folder's column, as from the list.
+      if (g.NavId && (g.NavId == import_ids[0] || g.NavId == import_ids[1])) {
+        back_focus_ = choose_id;
+        if (g.NavMoveSubmitted && g.NavMoveDir == ImGuiDir_Left && g.NavId == import_ids[0]) {
+          RequestFocus(choose_id);
+          ImGui::NavMoveRequestCancel();
+        }
+      }
+    }
     y += Px(18.0f);
     FillRect(ImRect(ImVec2(x, y), ImVec2(right, y + Snap(Px(1.0f)))), col::kHairline);
     ImRect area(ImVec2(x, y + Snap(Px(1.0f))), ImVec2(right + Px(16.0f), foot));
@@ -501,6 +656,10 @@ void App::DlcFolderPage(const ImRect& rect) {
                                  cy + LineHeight(kEmptyTitle) + Px(4.0f)),
                   col::kTextDim, t_.dlc_empty_text);
       }
+      if (song_importer_) {
+        ColumnNav({&import_ids, 1});
+        dlc_list_entry_ = import_ids[0];
+      }
     } else {
       BeginScroll("##dlc_installed", area);
       ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -514,6 +673,8 @@ void App::DlcFolderPage(const ImRect& rect) {
       const DlcGroup* group_switched = nullptr;
       bool group_switched_on = false;
       std::vector<std::array<ImGuiID, 2>> row_ids;
+      if (song_importer_) row_ids.push_back(import_ids);
+      const bool importing = song_import_.Get().state != SongImport::State::kIdle;
       // A small list opens every group; a big one starts folded. The player's clicks are kept.
       bool open_by_default = total <= 12;
       for (size_t gi = 0; gi < groups.size(); ++gi) {
@@ -526,6 +687,7 @@ void App::DlcFolderPage(const ImRect& rect) {
         ImRect header(ImVec2(origin.x, row_y), ImVec2(origin.x + row_width, row_y + Px(56.0f)));
         bool all_on = group.on == group.rows.size();
         bool mixed = group.on > 0 && !all_on;
+        const bool held = importing && group.key == kImportedGroup;  // its packages stay where they are meanwhile
         bool switch_enabled = !(scanning && !group.installed);
         ImGui::SetNextItemAllowOverlap();
         ItemState fold = Item("##fold", header);
@@ -545,7 +707,7 @@ void App::DlcFolderPage(const ImRect& rect) {
         bool group_value = all_on;
         bool by_switch = Toggle("##group_on", toggle, &group_value, switch_enabled, mixed, false);
         bool by_x = fold.focused && switch_enabled && ButtonPressed(PadButton::kX);
-        if (by_switch || by_x) {
+        if ((by_switch || by_x) && !held) {
           group_switched = &group;
           group_switched_on = by_switch ? group_value : !all_on;
         }
@@ -587,13 +749,13 @@ void App::DlcFolderPage(const ImRect& rect) {
           // On: the game reads it; off: kept out of the game's sight. The folder's wait while it is read.
           float toggle_x = row.Max.x - Px(16.0f) - Px(52.0f);
           DrawToggle(ImVec2(toggle_x, center_y - Px(15.0f)), dlc.on, enabled, false, state.hovered);
-          if (state.pressed) {
+          if (state.pressed && !held) {
             switched = &dlc;
             switched_on = !dlc.on;
           }
           float text_right = toggle_x - Px(14.0f);
           // Remove: only an extracted package (the folder's are the player's files, never deleted), pressed twice.
-          if (!dlc.library) {
+          if (!dlc.library && !held) {
             const std::string& folder = (*dlc_installed_)[dlc.index].folder;
             bool confirming = dlc_confirm_ == folder;
             const char* label = confirming ? t_.dlc_remove_confirm : t_.dlc_remove;
@@ -629,6 +791,12 @@ void App::DlcFolderPage(const ImRect& rect) {
                     Ellipsize(kName, *dlc.name, text_width));
           std::string meta = SizeText(dlc.bytes, t_.decimal_separator);
           if (dlc.library) meta += std::string(" \xC2\xB7 ") + t_.dlc_in_folder;
+          if (group.key == kImportedGroup) {
+            const InstalledDlc& d = (*dlc_installed_)[dlc.index];
+            char songs[64];
+            std::snprintf(songs, sizeof(songs), t_.dlc_import_songs, d.import_songs);
+            meta = std::string(songs) + " \xC2\xB7 " + meta + " \xC2\xB7 " + Utf8(d.import_library.wstring());
+          }
           DrawLabel(kSmall, ImVec2(text_x, text_y + LineHeight(kName)), col::kTextDim, Ellipsize(kSmall, meta, text_width));
           if (copy_note) {
             DrawLabel(kSmall, ImVec2(text_x, text_y + LineHeight(kName) + LineHeight(kSmall)), col::kTextMuted,

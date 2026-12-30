@@ -110,7 +110,8 @@ bool App::Busy() const {
          profile_games_loading_.valid() ||
          game_running_ || update_check_.valid() || updating || dlc_scan_.valid() || dlc_listing_.valid() ||
          dlc_freeing_.valid() || dlc_free_confirm_ || dlc_search_.valid() ||
-         dlc_install_.Get().state == DlcInstall::State::kRunning || mic_meter_.stream || preparing_ ||
+         dlc_install_.Get().state == DlcInstall::State::kRunning ||
+         song_import_.Get().state != SongImport::State::kIdle || mic_meter_.stream || preparing_ ||
          mod_packs_scan_.valid() || mod_pack_adding_.valid() ||
          mod_pack_preparation_.Get().state == ModPackPreparation::State::kRunning ||
          character_scan_.valid() || character_import_ ||
@@ -144,6 +145,7 @@ std::string App::BusyReasons() const {
   add(dlc_scan_.valid() || dlc_listing_.valid() || dlc_freeing_.valid() || dlc_free_confirm_ || dlc_search_.valid() ||
           dlc_install_.Get().state == DlcInstall::State::kRunning,
       "the DLC");
+  add(song_import_.Get().state != SongImport::State::kIdle, "the songs' import");
   add(mod_packs_scan_.valid() || mod_pack_adding_.valid() ||
           mod_pack_preparation_.Get().state == ModPackPreparation::State::kRunning,
       "the mod packs");
@@ -405,6 +407,10 @@ void App::WaitForTasks() {
     Log("closing: the characters' import cancelled");
     character_import_->cancel = true;
     wait(character_import_->result, "the characters' import");
+  }
+  if (song_import_.Get().state == SongImport::State::kRunning) {
+    Log("closing: the songs' import stopped");
+    song_import_.Cancel();  // its last step is waited for by its destructor
   }
   // A preparation stops between its reads and writes, its file left unwritten.
   if (mod_pack_preparation_.Get().state == ModPackPreparation::State::kRunning) {
@@ -692,6 +698,14 @@ void App::FrameContents(ImVec2 size) {
     play_after_mod_packs_ = true;
     profile_notice_ = t_.mod_packs_play_waits;
     profile_notice_error_ = false;
+  }
+  // The songs being imported are put in place at the end, which the running game would not let them.
+  if (result_ == Result::kPlay && song_import_.Get().state == SongImport::State::kRunning) {
+    result_ = Result::kNone;
+    AskConfirm(t_.dlc_import_play_title, t_.dlc_import_play_text, t_.dlc_import_play, [this] {
+      play_after_import_ = true;  // PollSongImport, once it has stopped
+      song_import_.Cancel();
+    });
   }
   if (game_running_) {
     StartingOverlay(size);

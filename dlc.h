@@ -39,6 +39,9 @@ struct InstalledDlc {
   bool on = true;     // in the DLC folder, where the game sees it; else in the folder of DLC turned off
   bool fits = true;   // the game reads it (game::kDlcRule)
   bool turned_off_now = false;  // not one the game reads, and turned off by this listing
+  // Songs imported from another game's library (song_import.h; the package's import.txt): the library, and how many.
+  std::filesystem::path import_library;
+  int import_songs = 0;
 };
 
 // A package of the player's DLC folder: an Xbox 360 content package file (STFS: LIVE, PIRS or CON) of downloadable

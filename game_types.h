@@ -269,6 +269,8 @@ inline constexpr DlcMode kDlcMode = DlcMode::kInstall;
 // The saves in which the game keeps the texts of the packages it has read, by their file names (the kFolder page's
 // "Clear song cache" and "Refresh changed packages"): none.
 inline constexpr std::array<const char*, 0> kSongCaches{};
+// The program beside the launcher that converts other rhythm games' songs for the game (song_import.h): none.
+inline constexpr const char* kSongImporter = "";
 // Settings > Graphics' AMD FSR 3.1 and NVIDIA DLSS, in a game that has them (kHasDlaa). False: the Upscaling row offers
 // Off, FSR 1 and NIS only, and FSR 3.1 or DLSS stays an option of the options file (native_x_renderer_antialiasing =
 // fsr_native, dlaa, fsr_quality, dlss_quality...): the row shows it while it is the one in use, the launcher writes it

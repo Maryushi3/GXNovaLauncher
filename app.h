@@ -36,6 +36,7 @@
 #include "profile_store.h"
 #include "updater.h"
 #include "settings.h"
+#include "song_import.h"
 #include "texts.h"
 #include "ui/ui.h"
 
@@ -583,6 +584,17 @@ class App {
   bool dlc_free_opened_ = false;
   std::string dlc_freed_text_;  // what the last removal freed, shown under the folder
   std::optional<SongCacheResult> dlc_cache_result_;  // what the last "Clear song cache" did, shown beside it
+  // Other games' songs imported (song_import.h), started from the row over the list.
+  void ImportSongs(std::vector<std::filesystem::path> libraries);
+  void PollSongImport();
+  float SongImportRow(ImVec2 pos, float width, std::array<ImGuiID, 2>* ids);  // its height
+  SongImport song_import_;
+  std::shared_ptr<DialogResult> song_import_dialog_ = std::make_shared<DialogResult>();
+  bool song_importer_ = false;  // the converter is there
+  std::string song_import_text_;  // the last import's result
+  bool song_import_error_ = false;
+  int song_import_failed_ = 0;
+  bool play_after_import_ = false;
   std::map<uint64_t, bool> dlc_group_open_;  // the list's groups the player opened or shut (page_dlc.cpp's keys)
   // Launcher 3.18: what the focus is on in the list, for the footer's hints: 0 another control, 1 a group (all of it
   // on: dlc_focus_all_on_), 2 a package of the folder, 3 an extracted one.

@@ -962,6 +962,20 @@ std::vector<InstalledDlc> ListInstalledDlc(const std::filesystem::path& exe_dir)
           dlc.display_name = name;
         }
       }
+      if (std::ifstream import(entry.path() / L"import.txt", std::ios::binary); import) {
+        std::string line;
+        while (std::getline(import, line) && !line.starts_with("songs ")) {
+          if (line.starts_with("library ")) {
+            // From the title's folder when on the same drive.
+            dlc.import_library = (DlcFolder(exe_dir).parent_path() / WideFromUtf8(line.substr(8))).lexically_normal();
+          }
+        }
+        if (line.starts_with("songs ")) dlc.import_songs = std::atoi(line.c_str() + 6);
+        if (!dlc.import_library.empty()) {
+          const std::wstring name = dlc.import_library.filename().wstring();
+          dlc.display_name = Utf8(name.empty() ? dlc.import_library.wstring() : name);
+        }
+      }
       result.push_back(std::move(dlc));
       paths.push_back(entry.path());
       names.push_back(GameDisplayName(exe_dir, folder));

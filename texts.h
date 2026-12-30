@@ -658,6 +658,31 @@ struct Texts {
   const char* dlc_cache_cleared;
   const char* dlc_cache_none;
   const char* dlc_cache_failed;
+  // Other games' songs (song_import.h), over the list.
+  const char* dlc_group_imported;
+  const char* dlc_import;
+  const char* dlc_import_again;
+  const char* dlc_import_text;
+  const char* dlc_import_looking;
+  const char* dlc_import_progress;  // %d of %d
+  const char* dlc_import_finishing;
+  const char* dlc_import_cancel;
+  const char* dlc_import_songs;  // %d
+  const char* dlc_import_done;  // %d: all, %d: new, %d: gone
+  const char* dlc_import_same;  // %d
+  const char* dlc_import_failed_songs;  // %d
+  const char* dlc_import_which;
+  const char* dlc_import_failed_title;
+  const char* dlc_import_cancelled;
+  const char* dlc_import_none;
+  const char* dlc_import_write;
+  const char* dlc_import_busy;
+  const char* dlc_import_running;
+  const char* dlc_import_failed;  // %s
+  const char* dlc_import_play_title;
+  const char* dlc_import_play_text;
+  const char* dlc_import_play;
+  const char* dlc_import_quit_text;
   const char* dlc_not_for_game;
   const char* dlc_hint_fold;
   const char* dlc_hint_all_on;

@@ -8,6 +8,13 @@ A mod the game is built with, installed by the first run (Rock Band 2 Deluxe):
 - `game::kAddOn` (game_types.h's `AddOn`, none by default): after the ISO the first run asks for the mod's zip, checks its
   executable's CRC32 and extracts it over the disc's files. A folder with the disc's executable is asked for the zip only.
 
+Other rhythm games' songs imported on the DLC page, with a converter of the game's own (`song_import.h`, `song_import.cpp`):
+- `game::kSongImporter` (game_types.h, none by default): the converter's program, beside the launcher; without it the page
+  is as before. "Import songs…" asks for the library's folder, "Import again" brings the imported ones up to date. The
+  progress, Stop, and the songs that could not be converted are shown over the list; Play asks to stop an import first.
+- `song_import.cpp` has what the converter is given and what it answers. An installed package with an `import.txt` is
+  listed under "Imported songs" by its library's name.
+
 The first run's main button takes Enter from the start: before, only after an arrow key.
 
 ## 3.44.0

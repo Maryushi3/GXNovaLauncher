@@ -127,7 +127,8 @@ void App::AskOpenUrl(const char* url) {
 }
 
 void App::AskQuit() {
-  AskConfirm(t_.quit_title, t_.quit_text, t_.quit, [this] { result_ = Result::kQuit; });
+  const bool importing = song_import_.Get().state == SongImport::State::kRunning;
+  AskConfirm(t_.quit_title, importing ? t_.dlc_import_quit_text : t_.quit_text, t_.quit, [this] { result_ = Result::kQuit; });
 }
 
 bool App::ColumnNav(std::span<const std::array<ImGuiID, 2>> rows) {
